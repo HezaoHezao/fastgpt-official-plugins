@@ -1,67 +1,92 @@
 # SoMark 文档解析
 
-SoMark 文档解析工具用于将 PDF、图片、Office 文档等文件解析为结构化结果，并返回 Markdown 全文和 JSON 数据。工具适用于知识库入库、文档问答预处理、合同/报告解析、表格和公式抽取等场景。
+把 PDF、图片、Word、PPT 等文件解析为 Markdown 全文和带坐标的 JSON，可用于文档问答、知识库入库、合同和报告分析、表格和公式提取。一次可以传入多个文件，按顺序逐个解析。
 
-工具同时支持 SoMark API 和 SoMark 私有化部署，两者使用同一组接口路径，仅 Base URL 和鉴权方式不同。支持多文件批量解析，工具会按输入顺序串行调用 SoMark 异步管线。
+## 快速开始
 
-## 密钥配置
+1. 在工作流里点击“系统配置”，打开“文件上传”，勾选“文档”和“图片”。
+2. 添加工具“SoMark 文档解析”，点击“去激活”，选择“服务站点”并填写 API Key。只选站点即可，不需要填写服务地址。
+3. 把工具的“文件”设为引用变量，选择“流程开始”的“文件链接”。
+4. 在后面的节点里引用工具的“解析结果”。
 
-| 字段 | 说明 |
-| --- | --- |
-| Base URL | 必填。**中国大陆**使用请填写 `https://somark.cn/api/v1`；**中国大陆以外（包括中国台湾、中国香港、中国澳门及海外）** 使用请填写 `https://somark.ai/api/v1`；私有化部署时填写本地部署的 Base URL。<br><br>If you are in Mainland China (中国大陆), use `https://somark.cn/api/v1`. If you are outside Mainland China (including Taiwan, China; Hong Kong, China; Macau, China; and overseas), use `https://somark.ai/api/v1`. For self-hosted deployments, enter your local Base URL. |
-| API Key | 使用 SoMark 公共 API（somark.cn 或 somark.ai）时填写，需以 `sk-` 开头；私有化部署无需填写。 |
+## 激活工具
 
-API Key 校验会按 Base URL 切换：
+“服务站点”是下拉列表，按你使用 SoMark 的方式选择：
 
-- Base URL 为 `https://somark.cn/api/v1` 或 `https://somark.ai/api/v1` 时，API Key 必须非空且以 `sk-` 开头。
-- 自定义 Base URL 时跳过格式校验，API Key 会原样透传给后端。
+- **国内站**：中国大陆的 SoMark 账户（somark.cn）。需要填写 API Key。
+- **国外站**：中国大陆以外的 SoMark 账户（somark.ai）。需要填写 API Key。
+- **OXR Free API**：没有账户时可以先免费试用，不用填写 API Key。单个文件不超过 10 MB、20 页，只支持 PDF、PNG、JPG、JPEG、BMP、TIF、TIFF、WebP，不支持 Word 和 PPT；页面方向矫正和字符级回溯不生效。
+- **私有化部署**：公司自己部署的 SoMark。需要填写“私有化部署地址”，例如 `https://your-domain.com/api/v1`，API Key 按部署要求填写。
 
-## 购买 / Purchase
+选择前三项时，“私有化部署地址”留空即可。
 
-使用 SoMark API 前需要先购买服务：
+### 获取和修改 API Key
 
-- **中国大陆**：[https://somark.cn/workbench/purchase](https://somark.cn/workbench/purchase)
-- **中国大陆以外（包括中国台湾、中国香港、中国澳门及海外）**：[https://somark.ai/studio/purchase](https://somark.ai/studio/purchase)
+- **获取 API Key**：国内站在 [somark.cn/workbench/purchase](https://somark.cn/workbench/purchase) 购买，国外站在 [somark.ai/studio/purchase](https://somark.ai/studio/purchase) 购买。API Key 以 `sk-` 开头，要和所选站点对应。
+- **修改配置**：点击节点上的“工具激活”，可以重新选择站点或更换 API Key。
 
-If you are in Mainland China (中国大陆), purchase at [https://somark.cn/workbench/purchase](https://somark.cn/workbench/purchase). If you are outside Mainland China (including Taiwan, China; Hong Kong, China; Macau, China; and overseas), purchase at [https://somark.ai/studio/purchase](https://somark.ai/studio/purchase).
+### 激活框里只有“服务地址”，没有“服务站点”
+
+这个节点用的是 0.3.0 之前的版本。FastGPT 会让工作流里的节点停留在添加时的版本，插件升级后需要手动切换：
+
+1. 点击节点右上角标有“非最新版”的版本号，选择 0.3.0 或更高版本。
+2. 点击“工具激活”，选择“服务站点”。原来的 API Key 会保留；原来的服务地址会显示在“私有化部署地址”里，选择国内站、国外站或 OXR Free API 时不会用到。
+
+建议切换：在 FastGPT 4.17.9 上，旧版本可能把上传的文件误判为不支持的类型。暂时不切换的话，“服务地址”这样填写：
+
+- **国内站**：`https://somark.cn/api/v1`
+- **国外站**：`https://somark.ai/api/v1`
 
 ## 输入参数
 
-| 参数 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| 文件 | 文件数组 | 无 | 必填，支持 PDF、图片、Office 格式。 |
-| 输出格式 | 多选 | `json`, `markdown` | 选择返回 JSON、Markdown，或同时返回两种格式。 |
-| 图片格式 | 单选 | `url` | 图片元素返回格式，支持 `url`、`base64`、`none`。 |
-| 公式格式 | 单选 | `latex` | 公式元素返回格式，支持 `latex`、`mathml`、`ascii`。 |
-| 表格格式 | 单选 | `html` | 表格元素返回格式，支持 `markdown`、`html`、`image`。 |
-| 化学结构式格式 | 单选 | `image` | 当前仅支持 `image`。 |
-| 文字跨页拼接 | 开关 | `false` | 将跨页文字段合并为连续段落。 |
-| 表格跨页拼接 | 开关 | `false` | 将跨页表格合并为完整表格。 |
-| 标题层级识别 | 开关 | `false` | 识别 H1、H2、H3 等标题层级。 |
-| 返回文中图 | 开关 | `false` | 返回文字段落中的图片。 |
-| 返回表格图 | 开关 | `true` | 返回表格单元格内的图片。 |
-| 图片理解 | 开关 | `true` | 对文档内图片进行语义理解和结构化描述。 |
-| 保留页眉页脚 | 开关 | `false` | 开启后保留页眉页脚内容。 |
+除“文件”外都可以保持默认值。
+
+- **文件**：必填。支持 PDF、图片和 Office 文件，可以是一个或多个。
+- **输出格式**（默认：`json`、`markdown`）：只需要正文时可以只选 `markdown`。
+- **图片格式**（默认：`url`）：图片的返回方式：`url` 为链接，`base64` 为图片内容，`none` 为不返回。
+- **公式格式**（默认：`latex`）：可选 `latex`、`mathml`、`ascii`。
+- **表格格式**（默认：`html`）：可选 `markdown`、`html`、`image`。有合并单元格的表格建议用 `html`。
+- **化学结构式格式**（默认：`image`）：目前只支持 `image`。
+- **文字跨页拼接**（默认：关）：把被分页截断的段落合并为一段。
+- **表格跨页拼接**（默认：关）：把被分页截断的表格合并为一个表格。
+- **标题层级识别**（默认：关）：识别一级、二级、三级等标题层级。
+- **行内图片还原**（默认：关）：返回文字段落中的图片。
+- **表中图片还原**（默认：开）：返回表格单元格里的图片。
+- **图片理解**（默认：开）：为文档里的图片生成文字描述。
+- **保留页眉页脚**（默认：关）：在结果里保留页眉和页脚。
+- **页面方向矫正**（默认：关）：解析前先把横置或倒置的页面转正，适合扫描件和拍照文件。
+- **字符级回溯**（默认：关）：在 JSON 里返回每个字符的坐标，用于在原文上定位和高亮。只能在节点里手动开启，AI 不会自行打开。
 
 ## 输出结果
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `results` | 对象数组 | 每个输入文件对应一项，按输入顺序返回。 |
+“解析结果”（`results`）是一个数组，每个文件对应一项，顺序和输入一致。
 
-每个 `results[i]` 包含：
+- `markdown`（字符串）：Markdown 全文。没有选择 `markdown` 时为空。
+- `json`（对象）：带坐标的结构化结果。没有选择 `json` 时为空对象。
+- `warning`（字符串）：解析成功，但有请求的功能没有生效时的说明。
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `markdown` | 字符串 | Markdown 格式全文。未选择 Markdown 输出时为空字符串。 |
-| `json` | 对象 | JSON 格式解析结果。未选择 JSON 输出时为空对象。 |
+使用结果时请注意：
 
-## 注意事项
+- 交给 AI 节点时请使用 `markdown`，JSON 会消耗大量 token。
+- 开启页面方向矫正后，坐标仍以原页面为准，JSON 每页的 `orientation` 里有旋转角度。
+- 开启字符级回溯后总会输出 JSON，体积会增大数倍。文本块里 `chars` 的每一项是 `[start, end, x1, y1, x2, y2]`：`content.slice(start, end)` 是对应的文字，后四个数是以 `page_size` 像素为单位的框。没有 `chars` 的块请使用块的 `bbox`。
+- 私有化部署需要自身支持页面方向矫正和字符级回溯，这两个功能才会生效。
 
-- FastGPT 文件选择器传入的是文件下载 URL，工具会先下载文件，再以 multipart form-data 方式发送到 SoMark。
-- 如果下载 URL 带有 `filename` 查询参数，工具会优先使用该文件名，避免临时下载地址丢失 `.pdf`、`.docx` 等后缀导致上游误判文件类型。
-- 多文件采用严格串行解析，避免同时挤占 SoMark 槽位；遇到 QPS 限流错误码 `1124` 时会在 10 分钟预算内自动退避重试。
-- 单文件解析最长等待时长为 10 分钟轮询预算；多文件总耗时会随文件数量线性增加。
+## 常见问题
+
+- **请在工具密钥配置里选择服务站点**：打开“工具激活”，选择“服务站点”。
+- **使用 SoMark API 需要在工具密钥配置中填写 API Key**：填写 API Key，或改选 OXR Free API。
+- **API Key 无效或缺失**：检查 API Key 是否完整、是否和所选站点对应。
+- **这个 API Key 还没有绑定项目**：到 SoMark 工作台为该 API Key 选择项目。
+- **页数余额不足**：到 SoMark 工作台充值。
+- **OXR Free API 不支持该文件，或超过 10 MB、20 页**：换用更小的文件，或改用国内站、国外站。
+- **SoMark 当前繁忙**：工具已经自动重试过，请稍后再试，或降低工作流并发。
+
+另外请注意：
+
+- **一次传入多个文件时**：只要有一个文件失败，整个节点就会报错，错误信息里的 `[0]` 表示第 1 个文件，`[1]` 表示第 2 个文件。
+- **解析时间**：单个文件最长等待 10 分钟。多个文件逐个解析，总时间随文件数量增加。
+- **文件类型**：SoMark 按文件扩展名判断类型。自己填写文件链接时，请确保链接或下载响应里有带扩展名的文件名。
 
 ## 开发
 

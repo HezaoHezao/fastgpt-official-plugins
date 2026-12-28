@@ -6,18 +6,19 @@ import {
 } from "@fastgpt-plugin/sdk-factory";
 import z from "zod";
 import { InputType, OutputType, tool as toolCb } from "./src";
+import { SITES } from "./src/client";
 
 const secretSchema = z.object({
-  baseUrl: z.string().meta({
-    title: "Base URL",
-    description:
-      "SoMark API base URL for Mainland China, overseas, or self-hosted deployments.",
+  // FastGPT shows the values themselves as the choices of the list.
+  site: z.enum(SITES).meta({
+    title: "SoMark site",
+    description: "The SoMark service that receives the files.",
     "x-i18n": {
-      title: { en: "Base URL", "zh-CN": "服务地址" },
+      title: { en: "SoMark site", "zh-CN": "服务站点" },
       description: {
-        en: "Mainland China: https://somark.cn/api/v1 | Outside Mainland China: https://somark.ai/api/v1 | Self-hosted: local URL",
+        en: "国内站: Mainland China (somark.cn) | 国外站: outside Mainland China (somark.ai) | OXR Free API: no API key, small files only | 私有化部署: private deployment",
         "zh-CN":
-          "中国大陆：https://somark.cn/api/v1；海外：https://somark.ai/api/v1；私有化部署：本地地址。",
+          "国内站：中国大陆（somark.cn）；国外站：中国大陆以外（somark.ai）；OXR Free API：无需 API Key，仅限小文件；私有化部署：使用下方填写的地址。",
       },
     },
     isSecret: false,
@@ -28,19 +29,44 @@ const secretSchema = z.object({
     .meta({
       title: "API Key",
       description:
-        "Required for the public API. Purchase at somark.cn/workbench/purchase in Mainland China or somark.ai/studio/purchase overseas; private deployments do not require it.",
+        "Required for the SoMark API. Purchase at somark.cn/workbench/purchase in Mainland China or somark.ai/studio/purchase outside Mainland China. Not used by the OXR Free API; optional for a private deployment.",
       "x-i18n": {
-        title: { en: "API key", "zh-CN": "API 密钥" },
+        title: {
+          en: "API Key (required for 国内站 and 国外站)",
+          "zh-CN": "API Key（国内站、国外站必填）",
+        },
         description: {
-          en: "Required for the public API. Purchase at https://somark.cn/workbench/purchase (Mainland China) or https://somark.ai/studio/purchase (outside Mainland China). Not required for self-hosted deployments.",
+          en: "Required for the SoMark API. Purchase at https://somark.cn/workbench/purchase (Mainland China) or https://somark.ai/studio/purchase (outside Mainland China). Not used by the OXR Free API; optional for a private deployment.",
           "zh-CN":
-            "使用公共 API 时必填（以 sk- 开头）。可在 https://somark.cn/workbench/purchase（中国大陆）或 https://somark.ai/studio/purchase（海外）购买；私有化部署无需填写。",
+            "选择国内站或国外站时必填（以 sk- 开头）。可在 https://somark.cn/workbench/purchase（国内站）或 https://somark.ai/studio/purchase（国外站）购买；OXR Free API 不用填；私有化部署按需填写。",
         },
       },
       isSecret: true,
     }),
+  // Keeps the name of the former address field, so that secrets saved before the list still work.
+  baseUrl: z
+    .string()
+    .optional()
+    .meta({
+      title: "Private deployment address",
+      description:
+        "Only for a private deployment. Ignored for the other sites.",
+      "x-i18n": {
+        title: {
+          en: "Private deployment address (private deployment only)",
+          "zh-CN": "私有化部署地址（仅私有化部署填写）",
+        },
+        description: {
+          en: "Only when 私有化部署 (private deployment) is selected, such as https://your-domain.com/api/v1. Ignored for the other sites.",
+          "zh-CN":
+            "只有选择“私有化部署”才需要填写，例如 https://your-domain.com/api/v1。选择其他站点时不会使用。",
+        },
+      },
+      isSecret: false,
+    }),
 });
 
+// The defaults here are what a new node shows and sends. Keep them equal to those of InputType in src/index.ts.
 const inputSchema = defineInputSchema({
   file: {
     type: z.array(z.string()),
@@ -53,7 +79,10 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   outputFormats: {
-    type: z.array(z.enum(["json", "markdown"])).optional(),
+    type: z
+      .array(z.enum(["json", "markdown"]))
+      .default(["json", "markdown"])
+      .optional(),
     title: { en: "Output formats", "zh-CN": "输出格式" },
     description: {
       en: "Choose JSON and/or Markdown output. Defaults to both formats.",
@@ -63,7 +92,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   imageFormat: {
-    type: z.enum(["url", "base64", "none"]).optional(),
+    type: z.enum(["url", "base64", "none"]).default("url").optional(),
     title: { en: "Image format", "zh-CN": "图片格式" },
     description: {
       en: "Image element format; defaults to URL.",
@@ -72,7 +101,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   formulaFormat: {
-    type: z.enum(["latex", "mathml", "ascii"]).optional(),
+    type: z.enum(["latex", "mathml", "ascii"]).default("latex").optional(),
     title: { en: "Formula format", "zh-CN": "公式格式" },
     description: {
       en: "Formula format; defaults to LaTeX.",
@@ -81,7 +110,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   tableFormat: {
-    type: z.enum(["markdown", "html", "image"]).optional(),
+    type: z.enum(["markdown", "html", "image"]).default("html").optional(),
     title: { en: "Table format", "zh-CN": "表格格式" },
     description: {
       en: "Table format; defaults to HTML.",
@@ -90,7 +119,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   chemicalStructureFormat: {
-    type: z.enum(["image"]).optional(),
+    type: z.enum(["image"]).default("image").optional(),
     title: { en: "Chemical structure format", "zh-CN": "化学结构式格式" },
     description: {
       en: "Chemical structure format; currently only Image is supported.",
@@ -99,7 +128,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   enableTextCrossPage: {
-    type: z.boolean().optional(),
+    type: z.boolean().default(false).optional(),
     title: { en: "Join text across pages", "zh-CN": "文字跨页拼接" },
     description: {
       en: "Merge text spanning multiple pages into continuous paragraphs.",
@@ -108,7 +137,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   enableTableCrossPage: {
-    type: z.boolean().optional(),
+    type: z.boolean().default(false).optional(),
     title: { en: "Join tables across pages", "zh-CN": "表格跨页拼接" },
     description: {
       en: "Merge tables spanning multiple pages into complete tables.",
@@ -117,7 +146,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   enableTitleLevelRecognition: {
-    type: z.boolean().optional(),
+    type: z.boolean().default(false).optional(),
     title: { en: "Recognize heading levels", "zh-CN": "标题层级识别" },
     description: {
       en: "Recognize the document heading hierarchy.",
@@ -126,8 +155,8 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   enableInlineImage: {
-    type: z.boolean().optional(),
-    title: { en: "Return inline images", "zh-CN": "返回文中图" },
+    type: z.boolean().default(false).optional(),
+    title: { en: "Return inline images", "zh-CN": "行内图片还原" },
     description: {
       en: "Return images embedded in text paragraphs.",
       "zh-CN": "返回文字段落中的图片。",
@@ -135,8 +164,8 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   enableTableImage: {
-    type: z.boolean().optional(),
-    title: { en: "Return table images", "zh-CN": "返回表格图" },
+    type: z.boolean().default(true).optional(),
+    title: { en: "Return table images", "zh-CN": "表中图片还原" },
     description: {
       en: "Return images inside table cells.",
       "zh-CN": "返回表格单元格内的图片。",
@@ -144,7 +173,7 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   enableImageUnderstanding: {
-    type: z.boolean().optional(),
+    type: z.boolean().default(true).optional(),
     title: { en: "Understand images", "zh-CN": "图片理解" },
     description: {
       en: "Generate semantic understanding and structured descriptions of document images.",
@@ -153,13 +182,34 @@ const inputSchema = defineInputSchema({
     isToolParam: true,
   },
   keepHeaderFooter: {
-    type: z.boolean().optional(),
+    type: z.boolean().default(false).optional(),
     title: { en: "Keep headers and footers", "zh-CN": "保留页眉页脚" },
     description: {
       en: "Keep header and footer content in the output.",
       "zh-CN": "开启后保留页眉页脚内容。",
     },
     isToolParam: true,
+  },
+  enablePageRotate: {
+    type: z.boolean().default(false).optional(),
+    title: { en: "Page rotation", "zh-CN": "页面方向矫正" },
+    description: {
+      en: "Turn sideways or upside-down pages upright before parsing. Turn on only when the user asks for it or says pages are not upright. Coordinates still refer to the original page.",
+      "zh-CN":
+        "解析前先把横置或倒置的页面转正，适合扫描件和拍照文件，仅在用户要求或说明页面方向不对时开启。坐标仍以原页面为准。",
+    },
+    isToolParam: true,
+  },
+  // Not for the AI to turn on: the whole result would go into the conversation, several times larger.
+  enableWordTracing: {
+    type: z.boolean().default(false).optional(),
+    title: { en: "Word tracing", "zh-CN": "字符级回溯" },
+    description: {
+      en: "Add the coordinates of every character (chars) to the JSON. Always returns JSON, several times larger; do not pass that JSON to an AI node.",
+      "zh-CN":
+        "在 JSON 里返回每个字符的坐标（chars），用于在原文上定位和高亮。开启后总会输出 JSON，且体积增大数倍，请不要把这份 JSON 传给 AI 节点。",
+    },
+    isToolParam: false,
   },
 });
 
@@ -182,6 +232,15 @@ const outputSchema = defineOutputSchema({
             description: {
               en: "Structured JSON output for this file.",
               "zh-CN": "当前文件的结构化 JSON 解析结果。",
+            },
+          },
+          warning: {
+            type: z.string().optional(),
+            title: { en: "Warning", "zh-CN": "提示信息" },
+            description: {
+              en: "What was requested but not done for this file, when present.",
+              "zh-CN":
+                "当前文件已解析成功，但有请求的功能未生效时的说明（如有）。",
             },
           },
           error: {
@@ -226,14 +285,15 @@ const tool = defineTool({
       "zh-CN": "SoMark 文档解析",
     },
     description: {
-      en: "Convert documents into structured Markdown or JSON using SoMark Document Parser.",
+      en: "Parse PDF, images, Word and PPT into Markdown or JSON, with cross-page merging, image understanding, page rotation and word tracing. Works with the SoMark API, the OXR Free API or a private deployment.",
       "zh-CN":
-        "使用 SoMark 文档解析工具将 PDF、图片、Office 等文档转换为结构化 Markdown 或 JSON。",
+        "将 PDF、图片、Word、PPT 解析为 Markdown 或 JSON，支持跨页拼接、图片理解、页面方向矫正、字符级回溯等。可选 SoMark API、OXR Free API 和私有化部署。",
     },
-    version: "0.1.1",
+    version: "0.3.0",
     versionDescription: {
-      en: "Initial version",
-      "zh-CN": "初始版本，支持多文件串行解析、格式配置和 QPS 退避重试。",
+      en: "Choose the SoMark site from a list; add page rotation and word tracing; keep the original file name",
+      "zh-CN":
+        "服务站点改为下拉选择；新增页面方向矫正和字符级回溯；修复新版 FastGPT 文件链接被误判为不支持的文件类型。",
     },
     tags: ["tools"],
   },

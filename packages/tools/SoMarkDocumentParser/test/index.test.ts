@@ -1,105 +1,80 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { tool, type InputProps } from '../src';
-import { POST, type RequestResponse } from '../utils/request';
+import { deflateSync } from "node:zlib";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import plugin from "../index";
+import { type InputProps, InputType, tool } from "../src";
+import {
+  addressOf,
+  OXR_BASE_URL,
+  pdfPageCount,
+  resolveEndpoint,
+} from "../src/client";
 
-vi.mock('../utils/request', () => ({
-  POST: vi.fn()
+vi.mock("../utils/delay", () => ({
+  delay: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock('../utils/delay', () => ({
-  delay: vi.fn(() => Promise.resolve())
-}));
+const CN_BASE_URL = "https://somark.cn/api/v1";
+const SELF_HOST_BASE_URL = "https://somark.internal/api/v1";
+const SAMPLE_FILE_URL = "https://example.test/sample.pdf";
 
-const mockedPOST = vi.mocked(POST);
-const fetchMock = vi.fn();
+type Call = { url: string; init: RequestInit | undefined };
+type Reply = () => Response | Promise<Response>;
 
-const CN_BASE_URL = 'https://somark.cn/api/v1';
-const AI_BASE_URL = 'https://somark.ai/api/v1';
-const SELF_HOST_BASE_URL = 'https://somark.internal/api/v1';
-const SAMPLE_FILE_URL = 'https://example.test/sample.pdf';
-const QPS_LIMIT_CODE = 1124;
+let calls: Call[] = [];
+let replies: Reply[] = [];
+const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+  calls.push({ url: String(url), init });
+  const reply = replies.shift();
+  if (!reply) throw new Error(`unexpected fetch: ${String(url)}`);
+  return reply();
+});
 
-function mockResponse(data: unknown): RequestResponse<unknown> {
-  return {
-    data,
-    status: 200,
-    headers: new Headers()
+function json(body: unknown, status = 200): Reply {
+  return () =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+}
+
+function text(body: string, status: number): Reply {
+  return () => new Response(body, { status });
+}
+
+function networkError(): Reply {
+  return () => {
+    throw new TypeError("fetch failed");
   };
 }
 
-function createInput(overrides: Partial<InputProps> = {}): InputProps {
-  return {
-    apiKey: 'sk-test-api-key',
-    baseUrl: CN_BASE_URL,
-    file: [SAMPLE_FILE_URL],
-    outputFormats: ['json', 'markdown'],
-    imageFormat: 'url',
-    formulaFormat: 'latex',
-    tableFormat: 'html',
-    chemicalStructureFormat: 'image',
-    enableTextCrossPage: false,
-    enableTableCrossPage: false,
-    enableTitleLevelRecognition: false,
-    enableInlineImage: true,
-    enableTableImage: true,
-    enableImageUnderstanding: true,
-    keepHeaderFooter: false,
-    ...overrides
-  };
-}
-
-function mockFetchOk(body = 'file-content') {
-  fetchMock.mockResolvedValueOnce(
+function fileOk(body: BodyInit = "file-content"): Reply {
+  return () =>
     new Response(body, {
       status: 200,
-      statusText: 'OK',
-      headers: { 'Content-Type': 'application/pdf' }
-    })
-  );
+      headers: { "Content-Type": "application/octet-stream" },
+    });
 }
 
-function mockFetchNotFound() {
-  fetchMock.mockResolvedValueOnce(
-    new Response('missing', { status: 404, statusText: 'Not Found' })
-  );
+const submitOk = (taskId = "task-123") =>
+  json({ code: 0, message: "ok", data: { task_id: taskId } });
+const checkSuccess = (
+  outputs: { markdown?: string; json?: Record<string, unknown> } = {},
+  status = "SUCCESS",
+) => json({ code: 0, message: "ok", data: { status, result: { outputs } } });
+const checkStatus = (status: string, extra: Record<string, unknown> = {}) =>
+  json({ code: 0, message: "ok", data: { status, ...extra } });
+
+function queue(...items: Reply[]) {
+  replies.push(...items);
 }
 
-function mockSubmitSuccess(taskId = 'task-123') {
-  mockedPOST.mockResolvedValueOnce(
-    mockResponse({ code: 0, message: 'ok', data: { task_id: taskId } })
-  );
+function apiCalls(): Call[] {
+  return calls.filter((call) => call.init?.method === "POST");
 }
 
-function mockSubmitError(code: number, message: string) {
-  mockedPOST.mockResolvedValueOnce(mockResponse({ code, message, data: null }));
-}
-
-function mockCheckSuccess(outputs: { markdown?: string; json?: Record<string, unknown> } = {}) {
-  mockedPOST.mockResolvedValueOnce(
-    mockResponse({
-      code: 0,
-      message: 'ok',
-      data: { status: 'SUCCESS', result: { outputs } }
-    })
-  );
-}
-
-function mockCheckStatus(status: 'QUEUING' | 'PROCESSING' | 'FAILED', message = 'ok') {
-  mockedPOST.mockResolvedValueOnce(mockResponse({ code: 0, message, data: { status } }));
-}
-
-function mockHappyFile(outputs: { markdown?: string; json?: Record<string, unknown> } = {}) {
-  mockFetchOk();
-  mockSubmitSuccess();
-  mockCheckSuccess(outputs);
-}
-
-function nthSubmitForm(n: number): FormData {
-  return mockedPOST.mock.calls[(n - 1) * 2]?.[1] as FormData;
-}
-
-function formEntries(form: FormData): Record<string, unknown[]> {
+function formOf(call: Call | undefined): Record<string, unknown[]> {
   const entries: Record<string, unknown[]> = {};
+  const form = call?.init?.body as FormData;
   for (const [key, value] of form.entries()) {
     entries[key] ??= [];
     entries[key].push(value);
@@ -107,21 +82,67 @@ function formEntries(form: FormData): Record<string, unknown[]> {
   return entries;
 }
 
-describe('SoMarkDocumentParser tool', () => {
+function headerOf(call: Call | undefined, name: string): string | undefined {
+  return (call?.init?.headers as Record<string, string> | undefined)?.[name];
+}
+
+function createInput(overrides: Partial<InputProps> = {}): InputProps {
+  return {
+    apiKey: "sk-test-api-key",
+    site: "",
+    baseUrl: CN_BASE_URL,
+    file: [SAMPLE_FILE_URL],
+    outputFormats: ["json", "markdown"],
+    imageFormat: "url",
+    formulaFormat: "latex",
+    tableFormat: "html",
+    chemicalStructureFormat: "image",
+    enableTextCrossPage: false,
+    enableTableCrossPage: false,
+    enableTitleLevelRecognition: false,
+    enableInlineImage: true,
+    enableTableImage: true,
+    enableImageUnderstanding: true,
+    keepHeaderFooter: false,
+    enablePageRotate: false,
+    enableWordTracing: false,
+    ...overrides,
+  };
+}
+
+function pdfWithPages(count: number): string {
+  return [
+    "%PDF-1.4",
+    "1 0 obj",
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "endobj",
+    "2 0 obj",
+    `<< /Type /Pages /Kids [] /Count ${count} >>`,
+    "endobj",
+    "%%EOF",
+  ].join("\n");
+}
+
+describe("SoMarkDocumentParser tool", () => {
   beforeEach(() => {
-    mockedPOST.mockReset();
-    fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
+    calls = [];
+    replies = [];
+    fetchMock.mockClear();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("SOMARK_API_BASE_URL", "");
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
-  test('submits to SoMark async API, polls result, and maps outputs', async () => {
-    mockFetchOk();
-    mockSubmitSuccess('task-abc');
-    mockCheckSuccess({ markdown: '# Parsed', json: { pages: 1 } });
+  test("submits with one credential and an Idempotency-Key, polls, and maps outputs", async () => {
+    queue(
+      fileOk(),
+      submitOk("task-abc"),
+      checkSuccess({ markdown: "# Parsed", json: { pages: 1 } }),
+    );
 
     const result = await tool(
       createInput({
@@ -131,165 +152,534 @@ describe('SoMarkDocumentParser tool', () => {
         enableInlineImage: false,
         enableTableImage: false,
         enableImageUnderstanding: false,
-        keepHeaderFooter: true
-      })
+        keepHeaderFooter: true,
+      }),
     );
 
-    expect(result).toEqual({ results: [{ markdown: '# Parsed', json: { pages: 1 } }] });
-    expect(mockedPOST).toHaveBeenNthCalledWith(1, '/parse/async', expect.any(FormData), {
-      baseURL: CN_BASE_URL,
-      headers: {},
-      timeout: 60_000,
-      retries: 1
+    expect(result).toEqual({
+      results: [{ markdown: "# Parsed", json: { pages: 1 } }],
     });
-    expect(mockedPOST).toHaveBeenNthCalledWith(2, '/parse/async_check', expect.any(FormData), {
-      baseURL: CN_BASE_URL,
-      headers: {},
-      timeout: 30_000,
-      retries: 1
-    });
+    expect(calls[0]?.url).toBe(SAMPLE_FILE_URL);
+    const [submit, check] = apiCalls();
+    expect(submit?.url).toBe(`${CN_BASE_URL}/parse/async`);
+    expect(check?.url).toBe(`${CN_BASE_URL}/parse/async_check`);
+    expect(headerOf(submit, "Idempotency-Key")).toMatch(/^[0-9a-f]{32}$/);
+    expect(headerOf(check, "Idempotency-Key")).toBeUndefined();
 
-    const submit = formEntries(nthSubmitForm(1));
-    expect(fetchMock).toHaveBeenCalledWith(SAMPLE_FILE_URL);
-    expect((submit.file[0] as File).name).toBe('sample.pdf');
-    expect(submit.api_key).toEqual(['sk-test-api-key']);
-    expect(submit.output_formats).toEqual(['json', 'markdown']);
-    expect(JSON.parse(submit.element_formats[0] as string)).toEqual({
-      image: 'url',
-      formula: 'latex',
-      table: 'html',
-      cs: 'image'
+    const form = formOf(submit);
+    expect((form.file?.[0] as File).name).toBe("sample.pdf");
+    expect(form.api_key).toEqual(["sk-test-api-key"]);
+    expect(form.output_formats).toEqual(["json", "markdown"]);
+    expect(JSON.parse(form.element_formats?.[0] as string)).toEqual({
+      image: "url",
+      formula: "latex",
+      table: "html",
+      cs: "image",
     });
-    expect(JSON.parse(submit.feature_config[0] as string)).toEqual({
+    expect(JSON.parse(form.feature_config?.[0] as string)).toEqual({
       enable_text_cross_page: true,
       enable_table_cross_page: true,
       enable_title_level_recognition: true,
       enable_inline_image: false,
       enable_table_image: false,
       enable_image_understanding: false,
-      keep_header_footer: true
+      keep_header_footer: true,
+      enable_page_rotate: false,
     });
-
-    const check = mockedPOST.mock.calls[1]?.[1] as FormData;
-    expect(check.get('task_id')).toBe('task-abc');
-    expect(check.get('api_key')).toBe('sk-test-api-key');
+    expect(formOf(check)).toEqual({
+      api_key: ["sk-test-api-key"],
+      task_id: ["task-abc"],
+    });
   });
 
-  test('accepts self-host base URL and empty API key', async () => {
-    mockHappyFile({ markdown: 'ok', json: {} });
+  test("accepts an API key that does not start with sk-", async () => {
+    queue(fileOk(), submitOk(), checkSuccess({ markdown: "ok" }));
 
-    await tool(createInput({ baseUrl: SELF_HOST_BASE_URL, apiKey: '' }));
+    await tool(createInput({ apiKey: "plain-token" }));
 
-    expect(mockedPOST).toHaveBeenNthCalledWith(
-      1,
-      '/parse/async',
-      expect.any(FormData),
-      expect.objectContaining({ baseURL: SELF_HOST_BASE_URL })
-    );
-    expect(formEntries(nthSubmitForm(1)).api_key).toEqual(['']);
+    expect(formOf(apiCalls()[0]).api_key).toEqual(["plain-token"]);
   });
 
-  test('validates baseUrl and public SoMark API key before external calls', async () => {
-    await expect(tool(createInput({ baseUrl: '' }))).rejects.toThrow('Base URL is required');
-    await expect(tool(createInput({ baseUrl: 'somark.tech/api/v1' }))).rejects.toThrow(
-      'Base URL must start with http:// or https://'
+  test("sends no api_key field to a private deployment without a key", async () => {
+    queue(fileOk(), submitOk(), checkSuccess({ markdown: "ok" }));
+
+    await tool(
+      createInput({ baseUrl: `${SELF_HOST_BASE_URL}/`, apiKey: "  " }),
     );
-    await expect(tool(createInput({ apiKey: 'plain-token' }))).rejects.toThrow(
-      /API Key is invalid/
+
+    const [submit, check] = apiCalls();
+    expect(submit?.url).toBe(`${SELF_HOST_BASE_URL}/parse/async`);
+    expect(formOf(submit).api_key).toBeUndefined();
+    expect(formOf(check).api_key).toBeUndefined();
+  });
+
+  test("validates the address and the key before any request", async () => {
+    await expect(tool(createInput({ baseUrl: "" }))).rejects.toThrow(
+      "Choose a SoMark site",
     );
+    await expect(
+      tool(createInput({ baseUrl: "somark.tech/api/v1" })),
+    ).rejects.toThrow("Base URL must start with http:// or https://");
+    await expect(
+      tool(createInput({ baseUrl: "http://somark.cn/api/v1" })),
+    ).rejects.toThrow(/must use https/);
+    await expect(
+      tool(
+        createInput({ baseUrl: "https://www.somark.ai/api/v1", apiKey: "" }),
+      ),
+    ).rejects.toThrow(/API Key is required/);
+    await expect(
+      tool(createInput({ baseUrl: "https://somark.internal/api/v1?x=1" })),
+    ).rejects.toThrow(/must not contain/);
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mockedPOST).not.toHaveBeenCalled();
   });
 
-  test('uses filename query before URL path basename', async () => {
-    mockHappyFile();
+  test("OXR Free API: never sends the key, and parses an allowed file", async () => {
+    queue(
+      fileOk(pdfWithPages(3)),
+      submitOk(),
+      checkSuccess({ markdown: "free" }),
+    );
+
+    const result = await tool(
+      createInput({
+        baseUrl: "https://free-oxr.somark.cn/api/v1/",
+        apiKey: "sk-x",
+      }),
+    );
+
+    expect(result.results[0]?.markdown).toBe("free");
+    const [submit, check] = apiCalls();
+    expect(submit?.url).toBe(`${OXR_BASE_URL}/parse/async`);
+    expect(formOf(submit).api_key).toBeUndefined();
+    expect(formOf(check).api_key).toBeUndefined();
+  });
+
+  test("OXR Free API: refuses files over its limits before upload", async () => {
+    const input = createInput({ baseUrl: OXR_BASE_URL, apiKey: "" });
+
+    queue(fileOk(pdfWithPages(21)));
+    await expect(tool(input)).rejects.toThrow(/this PDF has 21/);
+
+    queue(fileOk("docx"));
+    await expect(
+      tool({ ...input, file: ["https://example.test/report.docx"] }),
+    ).rejects.toThrow(/does not take \.docx/);
+
+    queue(fileOk(new Uint8Array(10 * 1024 * 1024 + 1)));
+    await expect(
+      tool({ ...input, file: ["https://example.test/scan.png"] }),
+    ).rejects.toThrow(/up to 10 MB/);
+
+    queue(fileOk("%PDF-1.4 no page tree"));
+    await expect(tool(input)).rejects.toThrow(/could not be read/);
+
+    expect(apiCalls()).toHaveLength(0);
+  });
+
+  test.each([
+    [
+      "rate limit 1101",
+      json({ code: 1101, message: "rate limited", data: null }),
+    ],
+    ["concurrency 1124", json({ code: 1124, message: "busy", data: null })],
+    ["HTTP 429", json({ code: 429, message: "too many" }, 429)],
+    ["HTTP 503", text("<html>unavailable</html>", 503)],
+    ["a network failure", networkError()],
+  ])("resends the submission after %s with the same Idempotency-Key", async (_, failure) => {
+    queue(
+      fileOk(),
+      failure,
+      submitOk("task-retry"),
+      checkSuccess({ markdown: "after" }),
+    );
+
+    const result = await tool(createInput());
+
+    expect(result.results[0]?.markdown).toBe("after");
+    const [first, second] = apiCalls();
+    expect(first?.url).toBe(`${CN_BASE_URL}/parse/async`);
+    expect(second?.url).toBe(`${CN_BASE_URL}/parse/async`);
+    expect(headerOf(first, "Idempotency-Key")).toBe(
+      headerOf(second, "Idempotency-Key"),
+    );
+  });
+
+  test("an HTTP refusal keeps its reason instead of reporting a connection failure", async () => {
+    queue(
+      fileOk(),
+      json(
+        {
+          code: 401,
+          message: "unauthorized",
+          data: { reason: "key_without_project" },
+        },
+        401,
+      ),
+    );
+
+    const error = await tool(createInput()).catch((err: Error) => err);
+
+    expect(error.message).toMatch(/HTTP 401/);
+    expect(error.message).toMatch(/not bound to a project/);
+    expect(error.message).not.toMatch(/Failed to connect|Connection to/);
+    expect(apiCalls()).toHaveLength(1);
+  });
+
+  test("an API error code is not resent and carries a hint", async () => {
+    queue(fileOk(), json({ code: 1107, message: "无效的API密钥", data: "" }));
+
+    await expect(tool(createInput())).rejects.toThrow(
+      /SoMark API error \(code=1107\): 无效的API密钥 — Invalid or missing API key/,
+    );
+    expect(apiCalls()).toHaveLength(1);
+  });
+
+  test("polls lower-case statuses, and a success without its result yet", async () => {
+    queue(
+      fileOk(),
+      submitOk(),
+      checkStatus("queuing"),
+      checkStatus("processing"),
+      checkStatus("success"),
+      checkSuccess({ markdown: "eventually" }, "success"),
+    );
+
+    const result = await tool(createInput());
+
+    expect(result.results[0]?.markdown).toBe("eventually");
+    expect(apiCalls()).toHaveLength(5);
+  });
+
+  test("tolerates up to five failed status checks in a row", async () => {
+    queue(
+      fileOk(),
+      submitOk(),
+      networkError(),
+      text("bad gateway", 502),
+      checkStatus("processing"),
+      networkError(),
+      checkSuccess({ markdown: "ok" }),
+    );
+    await expect(tool(createInput())).resolves.toEqual({
+      results: [{ markdown: "ok", json: {} }],
+    });
+
+    queue(fileOk(), submitOk(), ...Array.from({ length: 6 }, networkError));
+    await expect(tool(createInput())).rejects.toThrow(
+      /gave up after 6 failed status checks in a row/,
+    );
+  });
+
+  test("reports why a task failed", async () => {
+    queue(
+      fileOk(),
+      submitOk(),
+      checkStatus("FAILED", { error_message: "parse error" }),
+    );
+
+    await expect(tool(createInput())).rejects.toThrow(
+      /SoMark task failed: parse error/,
+    );
+  });
+
+  test("uses the filename query before the URL path", async () => {
+    queue(fileOk(), submitOk(), checkSuccess({ markdown: "ok" }));
 
     await tool(
       createInput({
         file: [
-          'http://localhost:3001/api/system/file/download/token?filename=%E4%B8%AA%E4%BA%BA%E7%9F%A5%E8%AF%86%E5%BA%93.pdf'
-        ]
-      })
+          "http://localhost:3001/api/system/file/download/token?filename=%E4%B8%AA%E4%BA%BA%E7%9F%A5%E8%AF%86%E5%BA%93.pdf",
+        ],
+      }),
     );
 
-    expect((formEntries(nthSubmitForm(1)).file[0] as File).name).toBe('个人知识库.pdf');
+    expect((formOf(apiCalls()[0]).file?.[0] as File).name).toBe(
+      "个人知识库.pdf",
+    );
   });
 
-  test('maps selected output formats', async () => {
-    mockHappyFile({ markdown: 'ignored', json: { kept: true } });
-    await expect(tool(createInput({ outputFormats: ['json'] }))).resolves.toEqual({
-      results: [{ markdown: '', json: { kept: true } }]
+  test.each([
+    [`inline; filename="tex-2.pdf"; filename*=UTF-8''tex-2.pdf`, "tex-2.pdf"],
+    [
+      `inline; filename="____.png"; filename*=UTF-8''%E6%97%8B%E8%BD%AC.png`,
+      "旋转.png",
+    ],
+    ['attachment; filename="scan.png"', "scan.png"],
+    [`inline; filename="ok.pdf"; filename*=UTF-8''%E6%97`, "ok.pdf"],
+  ])("takes the name of a signed link from the header %s", async (header, name) => {
+    queue(
+      () =>
+        new Response("file-content", {
+          headers: { "Content-Disposition": header },
+        }),
+      submitOk(),
+      checkSuccess({ markdown: "ok" }),
+    );
+
+    await tool(
+      createInput({
+        file: [
+          "http://localhost:3000/api/system/file/d/AbCdEf123456_-xy.t1x2y3.QwErTyUiOpAsDfGhJkLz",
+        ],
+      }),
+    );
+
+    expect((formOf(apiCalls()[0]).file?.[0] as File).name).toBe(name);
+  });
+
+  test("the chosen site decides the address, whatever address is left over", async () => {
+    queue(fileOk(), submitOk(), checkSuccess({ markdown: "ok" }));
+    await tool(createInput({ site: "国外站", baseUrl: SELF_HOST_BASE_URL }));
+    expect(apiCalls()[0]?.url).toBe("https://somark.ai/api/v1/parse/async");
+  });
+
+  test("OXR Free API chosen from the list sends no key", async () => {
+    queue(
+      fileOk(pdfWithPages(1)),
+      submitOk(),
+      checkSuccess({ markdown: "ok" }),
+    );
+    await tool(createInput({ site: "OXR Free API", baseUrl: "" }));
+    expect(apiCalls()[0]?.url).toBe(`${OXR_BASE_URL}/parse/async`);
+    expect(formOf(apiCalls()[0]).api_key).toBeUndefined();
+  });
+
+  test("returns only the selected output formats", async () => {
+    queue(
+      fileOk(),
+      submitOk(),
+      checkSuccess({ markdown: "ignored", json: { kept: true } }),
+    );
+    await expect(
+      tool(createInput({ outputFormats: ["json"] })),
+    ).resolves.toEqual({
+      results: [{ markdown: "", json: { kept: true } }],
     });
 
-    mockedPOST.mockReset();
-    fetchMock.mockReset();
-    mockHappyFile({ markdown: 'kept', json: { ignored: true } });
-    await expect(tool(createInput({ outputFormats: ['markdown'] }))).resolves.toEqual({
-      results: [{ markdown: 'kept', json: {} }]
+    queue(
+      fileOk(),
+      submitOk(),
+      checkSuccess({ markdown: "kept", json: { ignored: true } }),
+    );
+    await expect(
+      tool(createInput({ outputFormats: ["markdown"] })),
+    ).resolves.toEqual({
+      results: [{ markdown: "kept", json: {} }],
     });
   });
 
-  test(`retries submit when SoMark returns QPS limit code ${QPS_LIMIT_CODE}`, async () => {
-    mockFetchOk();
-    mockSubmitError(QPS_LIMIT_CODE, 'qps limit');
-    mockSubmitSuccess('task-retry');
-    mockCheckSuccess({ markdown: 'after-retry', json: {} });
-
-    const result = await tool(createInput());
-
-    expect(result.results[0]?.markdown).toBe('after-retry');
-    expect(mockedPOST.mock.calls.map((call) => call[0])).toEqual([
-      '/parse/async',
-      '/parse/async',
-      '/parse/async_check'
-    ]);
+  test.each([
+    ["official, both off", CN_BASE_URL, {}, { enable_page_rotate: false }],
+    [
+      "official, both on",
+      CN_BASE_URL,
+      { enablePageRotate: true, enableWordTracing: true },
+      { enable_page_rotate: true, enable_word_tracing: true },
+    ],
+    // An old private deployment may refuse a key it does not know.
+    ["private deployment, both off", SELF_HOST_BASE_URL, {}, {}],
+    [
+      "private deployment, rotation on",
+      SELF_HOST_BASE_URL,
+      { enablePageRotate: true },
+      { enable_page_rotate: true },
+    ],
+  ] as const)("sends the page rotation and word tracing switches: %s", async (_label, baseUrl, overrides, expected) => {
+    queue(fileOk(), submitOk(), checkSuccess({ json: { pages: [] } }));
+    await tool(createInput({ baseUrl, ...overrides }));
+    const sent = JSON.parse(
+      String(formOf(apiCalls()[0]).feature_config?.[0]),
+    ) as Record<string, unknown>;
+    const { enable_page_rotate, enable_word_tracing } = sent;
+    expect(
+      JSON.parse(JSON.stringify({ enable_page_rotate, enable_word_tracing })),
+    ).toEqual(expected);
   });
 
-  test('polls pending task statuses until success', async () => {
-    mockFetchOk();
-    mockSubmitSuccess();
-    mockCheckStatus('QUEUING');
-    mockCheckStatus('PROCESSING');
-    mockCheckSuccess({ markdown: 'eventually', json: {} });
-
-    const result = await tool(createInput());
-
-    expect(result.results[0]?.markdown).toBe('eventually');
-    expect(mockedPOST).toHaveBeenCalledTimes(4);
+  test("word tracing always returns JSON, with the character boxes", async () => {
+    const traced = {
+      pages: [
+        {
+          blocks: [{ content: "hi", chars: [[0, 1, 1, 2, 3, 4]] }],
+        },
+      ],
+    };
+    queue(fileOk(), submitOk(), checkSuccess({ markdown: "hi", json: traced }));
+    const { results } = await tool(
+      createInput({ outputFormats: ["markdown"], enableWordTracing: true }),
+    );
+    expect(formOf(apiCalls()[0]).output_formats).toEqual(["markdown", "json"]);
+    expect(results).toEqual([{ markdown: "hi", json: traced }]);
   });
 
-  test('continues all files and throws aggregated errors when any file fails', async () => {
-    mockHappyFile({ markdown: 'A', json: {} });
-    mockFetchNotFound();
-    mockHappyFile({ markdown: 'C', json: {} });
+  test("a result without character boxes succeeds with a warning", async () => {
+    queue(
+      fileOk(),
+      submitOk(),
+      checkSuccess({
+        markdown: "hi",
+        json: { pages: [{ blocks: [{ content: "hi" }] }] },
+      }),
+    );
+    const { results } = await tool(createInput({ enableWordTracing: true }));
+    expect(results[0]?.markdown).toBe("hi");
+    expect(results[0]?.warning).toMatch(/no character boxes/);
+    expect(results[0]?.error).toBeUndefined();
+  });
+
+  test("the OXR Free API warns that it ignores the switches", async () => {
+    queue(fileOk(pdfWithPages(1)), submitOk(), checkSuccess({ json: {} }));
+    const { results } = await tool(
+      createInput({ baseUrl: OXR_BASE_URL, enablePageRotate: true }),
+    );
+    expect(results[0]?.warning).toMatch(/OXR Free API ignores/);
+  });
+
+  test("parses every file and reports the ones that failed", async () => {
+    queue(
+      fileOk(),
+      submitOk(),
+      checkSuccess({ markdown: "A" }),
+      text("missing", 404),
+      fileOk(),
+      submitOk(),
+      checkSuccess({ markdown: "C" }),
+    );
 
     await expect(
       tool(
         createInput({
           file: [
-            'https://example.test/a.pdf',
-            'https://example.test/missing.pdf',
-            'https://example.test/c.pdf'
-          ]
-        })
-      )
-    ).rejects.toThrow(/1 of 3 file\(s\) failed to parse: \[1\] .*Failed to download file/);
-
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(mockedPOST).toHaveBeenCalledTimes(4);
+            "https://example.test/a.pdf",
+            "https://example.test/missing.pdf",
+            "https://example.test/c.pdf",
+          ],
+        }),
+      ),
+    ).rejects.toThrow(
+      /1 of 3 file\(s\) failed to parse: \[1\] Failed to download file \(HTTP 404/,
+    );
+    expect(apiCalls()).toHaveLength(4);
   });
 
-  test('wraps SoMark and polling failures with useful messages', async () => {
-    mockFetchOk();
-    mockSubmitError(400, 'request failed');
-    await expect(tool(createInput())).rejects.toThrow(/SoMark API error: request failed/);
+  test("SOMARK_API_BASE_URL sends the official tier to a test deployment", async () => {
+    vi.stubEnv("SOMARK_API_BASE_URL", "http://127.0.0.1:4869/api/v1/");
+    queue(fileOk(), submitOk(), checkSuccess({ markdown: "local" }));
 
-    mockedPOST.mockReset();
-    fetchMock.mockReset();
-    mockFetchOk();
-    mockSubmitSuccess();
-    mockCheckStatus('FAILED', 'parse error');
-    await expect(tool(createInput())).rejects.toThrow(/SoMark task failed: parse error/);
+    await tool(createInput());
+
+    expect(apiCalls()[0]?.url).toBe("http://127.0.0.1:4869/api/v1/parse/async");
+  });
+});
+
+describe("InputType", () => {
+  const required = { file: [SAMPLE_FILE_URL] };
+
+  test("an empty or missing list of output formats means both", () => {
+    expect(InputType.parse(required).outputFormats).toEqual([
+      "json",
+      "markdown",
+    ]);
+    expect(
+      InputType.parse({ ...required, outputFormats: [] }).outputFormats,
+    ).toEqual(["json", "markdown"]);
+    expect(
+      InputType.parse({ ...required, outputFormats: ["markdown"] })
+        .outputFormats,
+    ).toEqual(["markdown"]);
+  });
+
+  test("the node form shows the defaults the tool uses", () => {
+    // Parsing fills in the defaults of the form, as a new node does.
+    const shown = plugin.getToolHandler()?.inputSchema.parse(required);
+    expect(shown).toBeDefined();
+    expect({ ...shown, site: "", baseUrl: "", apiKey: "" }).toEqual(
+      InputType.parse(required),
+    );
+  });
+});
+
+describe("addressOf", () => {
+  test("maps the list to addresses", () => {
+    expect(addressOf("国内站", "")).toBe(CN_BASE_URL);
+    expect(addressOf("国外站", "")).toBe("https://somark.ai/api/v1");
+    expect(addressOf("海外站", "")).toBe("https://somark.ai/api/v1");
+    expect(addressOf("OXR Free API", "")).toBe(OXR_BASE_URL);
+    expect(addressOf("私有化部署", SELF_HOST_BASE_URL)).toBe(
+      SELF_HOST_BASE_URL,
+    );
+  });
+
+  test("keeps the address of secrets saved before the list existed", () => {
+    expect(addressOf("", CN_BASE_URL)).toBe(CN_BASE_URL);
+  });
+
+  test("says what is missing", () => {
+    expect(() => addressOf("", " ")).toThrow(/请在工具密钥配置里选择服务站点/);
+    expect(() => addressOf("私有化部署", "")).toThrow(/填写私有化部署地址/);
+    expect(() => addressOf("SIT", "")).toThrow(/Unknown SoMark site/);
+  });
+});
+
+describe("resolveEndpoint", () => {
+  test("the address decides the tier", () => {
+    expect(resolveEndpoint("https://somark.ai/api/v1", "k", {})).toEqual({
+      tier: "official",
+      baseURL: "https://somark.ai/api/v1",
+      apiKey: "k",
+    });
+    expect(
+      resolveEndpoint("https://free-oxr.somark.cn/api/v1", "k", {}),
+    ).toEqual({
+      tier: "oxr",
+      baseURL: OXR_BASE_URL,
+    });
+    expect(resolveEndpoint("http://10.0.0.8:8080/api/v1", "", {})).toEqual({
+      tier: "private",
+      baseURL: "http://10.0.0.8:8080/api/v1",
+    });
+  });
+
+  test("the test override applies to the official tier only, over https or loopback http", () => {
+    const local = { SOMARK_API_BASE_URL: "http://localhost:4869/api/v1" };
+    expect(resolveEndpoint(CN_BASE_URL, "k", local).baseURL).toBe(
+      "http://localhost:4869/api/v1",
+    );
+    expect(resolveEndpoint(SELF_HOST_BASE_URL, "k", local).baseURL).toBe(
+      SELF_HOST_BASE_URL,
+    );
+    expect(() =>
+      resolveEndpoint(CN_BASE_URL, "k", {
+        SOMARK_API_BASE_URL: "http://somark-sit.example/api/v1",
+      }),
+    ).toThrow(/must use https/);
+  });
+});
+
+describe("pdfPageCount", () => {
+  test("reads /Count from a plain page tree", () => {
+    expect(pdfPageCount(Buffer.from(pdfWithPages(7), "latin1"))).toBe(7);
+  });
+
+  test("reads /Count from an object stream", () => {
+    const objects = "2 0 << /Type /Pages /Kids [] /Count 25 >>";
+    const packed = deflateSync(Buffer.from(objects, "latin1"));
+    const pdf = Buffer.concat([
+      Buffer.from(
+        `%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${packed.length} >>\nstream\n`,
+        "latin1",
+      ),
+      packed,
+      Buffer.from("\nendstream\nendobj\n%%EOF", "latin1"),
+    ]);
+    expect(pdfPageCount(pdf)).toBe(25);
+  });
+
+  test("is undefined without a page tree", () => {
+    expect(
+      pdfPageCount(Buffer.from("%PDF-1.4\n%%EOF", "latin1")),
+    ).toBeUndefined();
   });
 });
