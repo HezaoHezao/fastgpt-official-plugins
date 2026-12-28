@@ -4,7 +4,8 @@ import { z } from "zod";
 const optionalText = z.string().trim().optional().default("");
 
 export const InputType = z.object({
-  baseUrl: z.string(),
+  site: optionalText,
+  baseUrl: optionalText,
   apiKey: z.string(),
   projectId: optionalText,
   startDate: optionalText,
@@ -27,6 +28,39 @@ export const OutputType = z.object({
 });
 export type OutputProps = z.infer<typeof OutputType>;
 
+/** The choices of the site list in the tool's secret settings. */
+export const SITES = ["国内站", "国外站", "私有化部署"] as const;
+
+/** The API address of the chosen site; `privateUrl` counts only for a private deployment. */
+function addressOf(site: string, privateUrl: string): string {
+  switch (site) {
+    case "国内站":
+      return "https://somark.cn/api/v1";
+    case "国外站":
+    case "海外站": // The former name, still in secrets saved with it.
+      return "https://somark.ai/api/v1";
+    case "私有化部署":
+      if (!privateUrl) {
+        throw new Error(
+          "Enter the private deployment address in the tool's secret settings / 选择“私有化部署”时，请在工具密钥配置里填写私有化部署地址",
+        );
+      }
+      return privateUrl;
+    case "":
+      // Secrets saved before the list existed hold only an address.
+      if (!privateUrl) {
+        throw new Error(
+          "Choose a SoMark site in the tool's secret settings / 请在工具密钥配置里选择服务站点",
+        );
+      }
+      return privateUrl;
+    default:
+      throw new Error(
+        `Unknown SoMark site: ${site}. Choose one of: ${SITES.join(", ")} / 服务站点无效，请重新选择`,
+      );
+  }
+}
+
 const REQUEST_TIMEOUT_MS = 30_000;
 // A usage query changes nothing, so sending it again is always safe.
 const MAX_RETRIES = 2;
@@ -39,7 +73,7 @@ const OFFICIAL_HOSTS = new Set([
   "somark.ai",
   "www.somark.ai",
 ]);
-const FREE_TIER_HOST = "free-oxr.somark.cn";
+const OXR_HOST = "free-oxr.somark.cn";
 
 /** What the user can do about a refusal, for the codes this query can get. */
 const CODE_HINTS: Readonly<Record<number, string>> = {
@@ -74,15 +108,15 @@ function usageUrl(baseUrl: string): string {
     );
   }
   const host = url.hostname.toLowerCase();
-  if (host === FREE_TIER_HOST) {
+  if (host === OXR_HOST) {
     throw new Error(
-      "The free tier (OXR) has no account and no usage to check. / 免费档（OXR）没有账户，无法查询用量",
+      "The OXR Free API has no account and no usage to check. / OXR Free API 没有账户，无法查询用量",
     );
   }
   const secure = url.protocol === "https:";
   if (!secure && (url.protocol !== "http:" || OFFICIAL_HOSTS.has(host))) {
     throw new Error(
-      "Base URL must use https:// (http:// only for a self-hosted deployment). / 服务地址必须使用 https://，仅私有化部署可用 http://",
+      "Base URL must use https:// (http:// only for a private deployment). / 服务地址必须使用 https://，仅私有化部署可用 http://",
     );
   }
   return `${base}/usage`;
@@ -148,7 +182,7 @@ async function queryOnce(url: string, form: URLSearchParams): Promise<Attempt> {
 
 /** Remaining pages of the whole account, and the pages each project used. Consumes no pages. */
 export async function tool(props: InputProps): Promise<OutputProps> {
-  const url = usageUrl(props.baseUrl);
+  const url = usageUrl(addressOf(props.site, props.baseUrl));
   const apiKey = props.apiKey.trim();
   if (!apiKey) {
     throw new Error(

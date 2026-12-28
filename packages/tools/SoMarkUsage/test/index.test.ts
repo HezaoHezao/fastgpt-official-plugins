@@ -119,14 +119,28 @@ describe("request", () => {
     [{ startDate: "2026-12-02", endDate: "2026-12-01" }, "cannot be after"],
     [{ apiKey: " " }, "API Key is required"],
     [{ baseUrl: "somark.cn" }, "Base URL"],
+    [{ baseUrl: "" }, "Choose a SoMark site"],
+    [{ site: "私有化部署", baseUrl: "" }, "private deployment address"],
+    [{ site: "OXR Free API" }, "Unknown SoMark site"],
     [{ baseUrl: "http://somark.cn/api/v1" }, "https://"],
-    [{ baseUrl: "https://free-oxr.somark.cn/api/v1" }, "free tier"],
+    [{ baseUrl: "https://free-oxr.somark.cn/api/v1" }, "OXR Free API"],
   ])("refuses %o before sending anything", async (input, message) => {
     await expect(run(input as Record<string, string>)).rejects.toThrow(message);
     expect(calls).toHaveLength(0);
   });
 
-  test("allows http for a self-hosted deployment", async () => {
+  test.each([
+    ["国内站", "https://somark.cn/api/v1/usage"],
+    ["国外站", "https://somark.ai/api/v1/usage"],
+    ["海外站", "https://somark.ai/api/v1/usage"],
+    ["私有化部署", "http://10.0.0.5:8000/api/v1/usage"],
+  ])("site %s goes to %s", async (site, url) => {
+    replies = [ok(USAGE)];
+    await run({ site, baseUrl: "http://10.0.0.5:8000/api/v1" });
+    expect(calls[0]?.url).toBe(url);
+  });
+
+  test("allows http for a private deployment", async () => {
     replies = [ok(USAGE)];
     await run({ baseUrl: "http://10.0.0.5:8000/api/v1" });
     expect(calls[0]?.url).toBe("http://10.0.0.5:8000/api/v1/usage");
