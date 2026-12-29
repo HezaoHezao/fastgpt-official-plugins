@@ -222,13 +222,13 @@ const tool = defineTool({
   manifest: {
     pluginId: "SoMarkDocumentParser",
     name: {
-      en: "SoMark Document Parser",
-      "zh-CN": "SoMark 文档解析",
+      en: "SoMark Document Parser (Deprecated)",
+      "zh-CN": "SoMark 文档解析（已废弃）",
     },
     description: {
-      en: "Convert documents into structured Markdown or JSON using SoMark Document Parser.",
+      en: "Deprecated: use the new SoMark plugin instead. Existing workflows keep running. Convert documents into structured Markdown or JSON using SoMark Document Parser.",
       "zh-CN":
-        "使用 SoMark 文档解析工具将 PDF、图片、Office 等文档转换为结构化 Markdown 或 JSON。",
+        "已废弃，请改用新的 SoMark 插件，已有工作流可继续运行。使用 SoMark 文档解析工具将 PDF、图片、Office 等文档转换为结构化 Markdown 或 JSON。",
     },
     version: "0.1.1",
     versionDescription: {

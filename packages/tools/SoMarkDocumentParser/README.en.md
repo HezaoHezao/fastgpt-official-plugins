@@ -1,4 +1,6 @@
-# SoMark Document Parser
+# SoMark Document Parser (Deprecated)
+
+> **This plugin is deprecated. Use the new `SoMark` plugin instead.** Existing workflows keep running, but no new features will be added. The new plugin has document parsing and a usage query; its README has the migration steps. Secrets are not carried over, so enter them again in the new plugin.
 
 The SoMark Document Parser tool parses PDFs, images, Office documents, and other files into structured results, returning full-text Markdown and JSON data. It is suitable for knowledge base ingestion, document Q&A preprocessing, contract/report analysis, table and formula extraction, and more.
 
