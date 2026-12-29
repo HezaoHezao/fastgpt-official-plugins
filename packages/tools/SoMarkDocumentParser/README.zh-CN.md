@@ -61,7 +61,7 @@ If you are in Mainland China (中国大陆), purchase at [https://somark.cn/work
 ## 注意事项
 
 - FastGPT 文件选择器传入的是文件下载 URL，工具会先下载文件，再以 multipart form-data 方式发送到 SoMark。
-- 如果下载 URL 带有 `filename` 查询参数，工具会优先使用该文件名，避免临时下载地址丢失 `.pdf`、`.docx` 等后缀导致上游误判文件类型。
+- 如果下载 URL 带有 `filename` 查询参数，工具会优先使用该文件名；没有时使用下载响应头里的文件名，避免临时下载地址丢失 `.pdf`、`.docx` 等后缀导致上游误判文件类型。
 - 多文件采用严格串行解析，避免同时挤占 SoMark 槽位；遇到 QPS 限流错误码 `1124` 时会在 10 分钟预算内自动退避重试。
 - 单文件解析最长等待时长为 10 分钟轮询预算；多文件总耗时会随文件数量线性增加。
 

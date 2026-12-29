@@ -216,6 +216,27 @@ describe('SoMarkDocumentParser tool', () => {
     expect((formEntries(nthSubmitForm(1)).file[0] as File).name).toBe('个人知识库.pdf');
   });
 
+  test.each([
+    [`inline; filename="a.pdf"; filename*=UTF-8''a.pdf`, 'a.pdf'],
+    [`inline; filename="__.png"; filename*=UTF-8''%E6%97%8B%E8%BD%AC.png`, '旋转.png'],
+    [`inline; filename="ok.pdf"; filename*=UTF-8''%E6%97`, 'ok.pdf'],
+    ['attachment; filename="download"', 'AbCdEf_-xy.t1x2y3.QwErTy']
+  ])('takes the name of a signed link from the header %s', async (header, name) => {
+    fetchMock.mockResolvedValueOnce(
+      new Response('file-content', { headers: { 'Content-Disposition': header } })
+    );
+    mockSubmitSuccess();
+    mockCheckSuccess();
+
+    await tool(
+      createInput({
+        file: ['http://localhost:3000/api/system/file/d/AbCdEf_-xy.t1x2y3.QwErTy']
+      })
+    );
+
+    expect((formEntries(nthSubmitForm(1)).file[0] as File).name).toBe(name);
+  });
+
   test('maps selected output formats', async () => {
     mockHappyFile({ markdown: 'ignored', json: { kept: true } });
     await expect(tool(createInput({ outputFormats: ['json'] }))).resolves.toEqual({

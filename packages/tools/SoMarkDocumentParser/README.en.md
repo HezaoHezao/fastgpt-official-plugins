@@ -57,7 +57,7 @@ Each `results[i]` contains:
 ## Important Notes
 
 - FastGPT file pickers pass file download URLs. The tool downloads the file first, then sends it via multipart form-data to SoMark.
-- If the download URL includes a `filename` query parameter, the tool prioritizes that filename to prevent missing extensions (`.pdf`, `.docx`) from causing misclassification.
+- If the download URL includes a `filename` query parameter, the tool prioritizes that filename; otherwise it uses the filename in the download response header, to prevent missing extensions (`.pdf`, `.docx`) from causing misclassification.
 - Multiple files are parsed strictly sequentially to avoid occupying multiple SoMark concurrency slots. It automatically retries with backoff upon hitting QPS rate-limit error code `1124` within a 10-minute budget.
 - Maximum polling budget is 10 minutes per file; total duration increases linearly with file count.
 

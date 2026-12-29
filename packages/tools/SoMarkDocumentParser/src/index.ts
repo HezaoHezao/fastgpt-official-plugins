@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { delay } from '../utils/delay';
-import { POST } from '../utils/request';
+import { POST, type RequestResponse } from '../utils/request';
 
 const OutputFormatEnum = z.enum(['json', 'markdown']);
 const ImageFormatEnum = z.enum(['url', 'base64', 'none']);
@@ -54,13 +54,32 @@ function normalizeFileName(filename: string): string {
   return filename.split(/[\\/]/).at(-1)?.trim() || '';
 }
 
-function getFileName(fileUrl: string): string {
+/** The file name in a Content-Disposition header, or ''. */
+function getHeaderFileName(header: string | null): string {
+  const encoded = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header ?? '');
+  if (encoded?.[1]) {
+    try {
+      return normalizeFileName(decodeURIComponent(encoded[1].trim()));
+    } catch {
+      // Not valid percent-encoding: use the plain name.
+    }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(header ?? '');
+  return normalizeFileName(plain?.[1] ?? plain?.[2] ?? '');
+}
+
+// SoMark tells the file type from the extension. The signed links of recent FastGPT versions
+// (/api/system/file/d/<signature>) have the name only in the header of the download.
+function getFileName(fileUrl: string, disposition: string | null): string {
   try {
     const url = new URL(fileUrl);
     const filename = url.searchParams.get('filename');
     if (filename) {
       return normalizeFileName(filename) || 'document';
     }
+
+    const headerName = getHeaderFileName(disposition);
+    if (/\.[^.]+$/.test(headerName)) return headerName;
 
     const name = decodeURIComponent(url.pathname.split('/').filter(Boolean).at(-1) ?? '');
     return normalizeFileName(name) || 'document';
@@ -77,7 +96,7 @@ async function fetchFileBlob(fileUrl: string): Promise<{ blob: Blob; filename: s
 
   return {
     blob: await response.blob(),
-    filename: getFileName(fileUrl)
+    filename: getFileName(fileUrl, response.headers.get('content-disposition'))
   };
 }
 
@@ -131,7 +150,7 @@ async function submitTask(form: FormData, baseURL: string): Promise<string> {
   let attempt = 0;
 
   while (true) {
-    let response;
+    let response: RequestResponse<SubmitResponse>;
     try {
       response = await POST<SubmitResponse>('/parse/async', form, {
         baseURL,
@@ -182,7 +201,7 @@ async function pollTask(
     form.append('api_key', apiKey);
     form.append('task_id', taskId);
 
-    let response;
+    let response: RequestResponse<CheckResponse>;
     try {
       response = await POST<CheckResponse>('/parse/async_check', form, {
         baseURL,
